@@ -3,7 +3,8 @@ import {
   PieChart as PieIcon,
   Activity,
   Calendar,
-  Briefcase,
+  Layers,
+  TrendingUp,
   Shield,
   Sun,
   Moon,
@@ -11,23 +12,25 @@ import {
   Radio,
 } from 'lucide-react';
 import { COLORS } from './theme/colors';
-import { PHASE_1_THRESHOLD } from './data/portfolio';
+import { INVESTED_GOAL } from './data/portfolio';
 import useTotalDeposited from './hooks/useTotalDeposited';
 import OverviewView from './components/views/OverviewView';
 import TrajectoireView from './components/views/TrajectoireView';
 import SimulatorView from './components/views/SimulatorView';
 import DCAView from './components/views/DCAView';
-import StocksView from './components/views/StocksView';
+import EtfsView from './components/views/EtfsView';
+import PerformanceView from './components/views/PerformanceView';
 import RisksView from './components/views/RisksView';
 import PortfolioTrackerView from './components/views/PortfolioTrackerView';
 
 const TABS = [
   { id: 'overview', label: "Vue d'ensemble", shortLabel: 'Aperçu', icon: PieIcon },
   { id: 'live', label: 'Portefeuille Live', shortLabel: 'Live', icon: Radio },
-  { id: 'trajectoire', label: 'Trajectoire', shortLabel: 'Traj.', icon: Target },
-  { id: 'simulator', label: 'Simulateur', shortLabel: 'Simul.', icon: Activity },
+  { id: 'trajectoire', label: 'Objectif 10k', shortLabel: '10k', icon: Target },
   { id: 'dca', label: 'Plan DCA', shortLabel: 'DCA', icon: Calendar },
-  { id: 'stocks', label: 'Actions dividendes', shortLabel: 'Actions', icon: Briefcase },
+  { id: 'etfs', label: 'Sélection ETF', shortLabel: 'ETF', icon: Layers },
+  { id: 'performance', label: 'Performance', shortLabel: 'Perf.', icon: TrendingUp },
+  { id: 'simulator', label: 'Simulateur', shortLabel: 'Simul.', icon: Activity },
   { id: 'risks', label: 'Risques & IPS', shortLabel: 'Risques', icon: Shield },
 ];
 
@@ -37,7 +40,8 @@ const VIEW_MAP = {
   trajectoire: TrajectoireView,
   simulator: SimulatorView,
   dca: DCAView,
-  stocks: StocksView,
+  etfs: EtfsView,
+  performance: PerformanceView,
   risks: RisksView,
 };
 
@@ -50,12 +54,22 @@ function getInitialDark() {
   return false;
 }
 
+// L'onglet actif est reflété dans l'URL (#dca, #live…) pour pouvoir y revenir directement.
+function getInitialTab() {
+  const hash = typeof window !== 'undefined' ? window.location.hash.replace('#', '') : '';
+  return VIEW_MAP[hash] ? hash : 'overview';
+}
+
 export default function App() {
-  const [tab, setTab] = useState('overview');
+  const [tab, setTabState] = useState(getInitialTab);
+  const setTab = useCallback((id) => {
+    setTabState(id);
+    try { window.history.replaceState(null, '', `#${id}`); } catch {}
+  }, []);
   const [dark, setDark] = useState(getInitialDark);
   const { totalDeposited } = useTotalDeposited();
   const ActiveView = VIEW_MAP[tab];
-  const phasePct = Math.min((totalDeposited / PHASE_1_THRESHOLD) * 100, 100);
+  const goalPct = Math.min((totalDeposited / INVESTED_GOAL) * 100, 100);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
@@ -96,9 +110,9 @@ export default function App() {
                 style={{ backgroundColor: COLORS.paper, boxShadow: 'var(--shadow-soft)', color: COLORS.inkMid }}
               >
                 <span className="inline-block w-1.5 h-1.5 rounded-full" style={{ backgroundColor: COLORS.forest }} />
-                Phase 1
+                Objectif 10 000 €
                 <span style={{ color: COLORS.inkLight }}>·</span>
-                <span className="tabular-nums" style={{ color: COLORS.ink }}>{phasePct.toFixed(1)}%</span>
+                <span className="tabular-nums" style={{ color: COLORS.ink }}>{goalPct.toFixed(1).replace('.', ',')} %</span>
               </div>
               <button
                 onClick={toggleDark}
@@ -154,7 +168,7 @@ export default function App() {
             Les performances passées ne préjugent pas des performances futures.
           </div>
           <div className="text-[10px] uppercase tracking-[0.2em] font-semibold flex-shrink-0" style={{ color: COLORS.sand }}>
-            Omaad Intelligence · v2026
+            Omaad Intelligence · Stratégie 2027
           </div>
         </div>
       </footer>

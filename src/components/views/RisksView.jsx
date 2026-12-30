@@ -1,61 +1,58 @@
 import { COLORS, colorWithAlpha } from '../../theme/colors';
 import { risques } from '../../data/risks';
 import useTotalDeposited from '../../hooks/useTotalDeposited';
+import { BEHAVIOUR_RULES } from '../../data/strategy2027';
 import Card from '../ui/Card';
 import SectionTitle from '../ui/SectionTitle';
 import Badge from '../ui/Badge';
 
 const investmentRules = [
-  { text: 'Maximiser le DCA mensuel — l\'allocation se précisera avec le volume.', active: true },
-  { text: 'DCA automatique 400 €/mois, sans exception, quelle que soit la conjoncture.', active: true },
-  { text: 'Pas de market timing : ne jamais suspendre le DCA sur anticipation de baisse.', active: true },
-  { text: 'Renforts exceptionnels autorisés uniquement sur drawdowns > −20 %.', active: true },
-  { text: 'Rééquilibrage semestriel par flux entrants (jamais par vente).', active: false, note: 'Actif à partir de 20 000 €' },
-  { text: 'Maximum 5 % du PEA par action individuelle.', active: true },
+  ...BEHAVIOUR_RULES.map((text) => ({ text, active: true })),
+  { text: 'ETF uniquement, capitalisants, à frais annuels ≤ 0,30 %. Pas d\'actions individuelles.', active: true },
   { text: "Zéro produit à effet de levier, pas d'options, pas de structurés.", active: true },
-  { text: "Actions individuelles : 2–3 lignes max en phase 1 (Sanofi + TotalEnergies en priorité).", active: true },
+  { text: 'Vente pour rééquilibrer : seulement au-delà de ± 10 points d\'écart.', active: false, note: 'Actif à partir de 20 000 €' },
 ];
 
 const circuitBreakers = [
   {
-    seuil: '−30 %',
+    seuil: '−20 %',
     color: COLORS.rust,
-    desc: "Drawdown marché : ne rien faire 7 jours. Relire l'IPS. Continuer le DCA.",
+    desc: "Baisse du marché : ne rien vendre, ne rien changer. Le versement du mois part comme prévu — il achète simplement plus de parts.",
   },
   {
     seuil: '+25 %',
     color: COLORS.forest,
-    desc: "Performance 12 mois : ne pas confondre chance et compétence. Pas d'augmentation d'apport.",
+    desc: "Hausse sur 12 mois : ne pas confondre chance et compétence. Pas de versement exceptionnel, pas de nouvel ETF.",
   },
   {
     seuil: '30 jours',
     color: COLORS.sand,
-    desc: 'Tentation de vendre : délai obligatoire entre décision et exécution.',
+    desc: 'Envie de vendre ou de changer de stratégie : délai obligatoire entre la décision et l\'exécution.',
   },
   {
     seuil: '1 fois/an',
     color: COLORS.plum,
-    desc: 'Relecture complète de cet IPS — mise à jour si nécessaire.',
+    desc: 'Décembre : relecture de la stratégie, vérification des frais BoursoBank et du statut PEA des ETF synthétiques.',
   },
 ];
 
 const phases = [
-  { label: 'Phase 1', titre: 'Capitalisation', range: '0 – 20k €', threshold: 20000, desc: "Alimenter la machine. Allocation grossière acceptable. Priorité au volume investi.", color: COLORS.navy },
-  { label: 'Phase 2', titre: 'Structuration', range: '20k – 80k €', threshold: 80000, desc: 'Allocation précise 40/30/15/15. Optimisation fiscale. Rééquilibrage semestriel.', color: COLORS.sand },
-  { label: 'Phase 3', titre: 'Optimisation', range: '80k €+', threshold: 150000, desc: 'Rééquilibrage fin, satellites, bascule partielle en distributifs.', color: COLORS.forest },
-  { label: 'Phase 4', titre: 'Distribution', range: 'An 15+', threshold: null, desc: 'Revenu passif estimé 1 000 — 1 800 €/mois net de PS.', color: COLORS.plum },
+  { label: 'Étape 1', titre: 'Reprise', range: '→ 10 000 € versés', desc: 'Retrouver le rythme : un versement et un ordre par mois. Trois ETF, cible 55 / 30 / 15.', color: COLORS.navy },
+  { label: 'Étape 2', titre: 'Consolidation', range: '10k – 20k €', desc: 'Même méthode. Revue annuelle : ETF monde unique, Japon, ETF émergents moins cher.', color: COLORS.sand },
+  { label: 'Étape 3', titre: 'Structuration', range: '20k – 80k €', desc: 'Rééquilibrage par vente autorisé au-delà de ± 10 points. Après le 27/11/2029, retraits partiels possibles.', color: COLORS.forest },
+  { label: 'Étape 4', titre: 'Long terme', range: '80k €+', desc: 'Capitalisation jusqu\'au plafond de 150 000 € de versements.', color: COLORS.plum },
 ];
 
 export default function RisksView() {
   const { totalDeposited } = useTotalDeposited();
-  const currentPhaseIdx = totalDeposited < 20000 ? 0 : totalDeposited < 80000 ? 1 : 2;
+  const currentPhaseIdx = totalDeposited < 10000 ? 0 : totalDeposited < 20000 ? 1 : totalDeposited < 80000 ? 2 : 3;
 
   return (
     <div className="space-y-8 sm:space-y-12">
       <SectionTitle
         eyebrow="Risques & IPS"
         title="Risques & Investment Policy Statement"
-        subtitle="Cartographie macro 2026–2027 et règles d'investissement personnalisées. L'IPS constitue la première défense contre tes propres biais comportementaux."
+        subtitle="Risques identifiés fin 2026 pour la stratégie 2027, et règles écrites à l'avance pour ne pas décider sous le coup de l'émotion."
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-px" style={{ backgroundColor: COLORS.border }}>
@@ -151,7 +148,7 @@ export default function RisksView() {
 
         <div className="mt-8 sm:mt-12 pt-6 sm:pt-8 border-t border-border">
           <h4 className="text-sm uppercase tracking-[0.15em] font-medium mb-4 sm:mb-6" style={{ color: COLORS.navy }}>
-            Phases du capital
+            Étapes du capital versé
           </h4>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-0">
             {phases.map((p, i) => {

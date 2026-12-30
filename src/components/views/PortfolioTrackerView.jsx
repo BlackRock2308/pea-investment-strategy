@@ -167,7 +167,7 @@ export default function PortfolioTrackerView() {
       {/* Editable KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
         <Card padding="p-5" hover>
-          <StatBlock label="Évaluation titres" value={hasShares ? fmtEur(Math.round(totals.totalValue)) : '—'} sub={`${holdings.length} ETF UCITS`} large />
+          <StatBlock label="Évaluation titres" value={hasShares ? fmtEur(Math.round(totals.totalValue)) : '—'} sub={`${holdings.length} ETF capitalisants`} large />
         </Card>
         <Card padding="p-5" hover>
           <div className="text-[10px] uppercase tracking-[0.16em] font-semibold mb-2.5" style={{ color: COLORS.inkLight }}>Solde espèces</div>
@@ -210,7 +210,7 @@ export default function PortfolioTrackerView() {
             Détail des positions
           </h3>
           <p className="text-xs mt-0.5" style={{ color: COLORS.inkLight }}>
-            Parts et prix de revient sont modifiables. La +/- latente est calculée comme (Cours − Px. Revient) × Parts.
+            Valeurs de départ : relevé BoursoBank du 30/12/2026. Parts et prix de revient restent modifiables ; les achats saisis dans « Plan DCA » les mettent à jour automatiquement.
           </p>
           </div>
         </div>
