@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { TOTAL_DEPOSITED_DEFAULT } from '../data/portfolio';
+import { notifyStorage, subscribeStorage } from '../utils/storageSync';
 
-const STORAGE_KEY = 'pea_versements_v2';
+// v3 : réaligné sur le relevé BoursoBank du 30/12/2026 (4 820 €).
+const STORAGE_KEY = 'pea_versements_v3';
 
 function load() {
   try {
@@ -17,13 +19,7 @@ function load() {
 export default function useTotalDeposited() {
   const [totalDeposited, setTotal] = useState(load);
 
-  useEffect(() => {
-    const onStorage = (e) => {
-      if (e.key === STORAGE_KEY) setTotal(load());
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
+  useEffect(() => subscribeStorage(STORAGE_KEY, () => setTotal(load())), []);
 
   const setTotalDeposited = useCallback((value) => {
     const n = Number(value);
@@ -32,6 +28,7 @@ export default function useTotalDeposited() {
     try {
       localStorage.setItem(STORAGE_KEY, String(safe));
     } catch {}
+    notifyStorage(STORAGE_KEY);
   }, []);
 
   return { totalDeposited, setTotalDeposited };

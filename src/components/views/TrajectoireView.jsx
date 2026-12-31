@@ -1,13 +1,23 @@
 import { useState, useMemo } from 'react';
 import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  ReferenceLine,
+  ComposedChart, LineChart, Line, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+  ReferenceLine, Cell,
 } from 'recharts';
-import { Target, TrendingUp, Flag, Calendar } from 'lucide-react';
+import { Target, TrendingUp, Calendar, Wallet, AlertTriangle } from 'lucide-react';
 import { COLORS, colorWithAlpha } from '../../theme/colors';
 import { fmtEur, fmt } from '../../utils/formatters';
-import { PHASE_1_THRESHOLD, PHASE_2_THRESHOLD } from '../../data/portfolio';
+import { INVESTED_GOAL, BROKER_SNAPSHOT } from '../../data/portfolio';
+import { CONTRIBUTIONS_2026 } from '../../data/history';
+import {
+  PLAN_MONTHS, PLAN_START, SCENARIOS, RETURN_ASSUMPTIONS, BASE_MONTHLY,
+  addMonthsKey, monthKeyLabel, currentMonthKey,
+} from '../../data/strategy2027';
+import { contributionsToGoal, projectMarketValue } from '../../utils/allocation';
+import usePortfolio from '../../hooks/usePortfolio';
 import useTotalDeposited from '../../hooks/useTotalDeposited';
+import useCashBalance from '../../hooks/useCashBalance';
+import useInvestmentLog from '../../hooks/useInvestmentLog';
+import { useIsNarrow } from '../../hooks/useIsNarrow';
 import Card from '../ui/Card';
 import StatBlock from '../ui/StatBlock';
 import SectionTitle from '../ui/SectionTitle';
@@ -15,442 +25,173 @@ import Slider from '../ui/Slider';
 import Badge from '../ui/Badge';
 import CustomTooltip from '../ui/CustomTooltip';
 
-const START_DATE = new Date(2026, 5, 1); // 1 juin 2026
+const SCENARIO_STYLE = {
+  prudent: { color: COLORS.inkLight, width: 2, dash: '5 4' },
+  base: { color: COLORS.navyLight, width: 3, dash: undefined },
+  accelere: { color: COLORS.sand, width: 2, dash: undefined },
+};
 
-const MONTHS_FR = ['Janv.', 'Fév.', 'Mars', 'Avr.', 'Mai', 'Juin', 'Juil.', 'Août', 'Sept.', 'Oct.', 'Nov.', 'Déc.'];
-
-function monthLabel(date) {
-  return `${MONTHS_FR[date.getMonth()]} ${date.getFullYear()}`;
+function CardHeader({ icon: Icon, title, badge, sub }) {
+  return (
+    <div className="mb-6">
+      <div className="flex items-center gap-3 flex-wrap">
+        <span className="icon-chip"><Icon className="w-4 h-4" /></span>
+        <h3 className="text-lg font-bold" style={{ color: COLORS.ink, letterSpacing: '-0.02em' }}>{title}</h3>
+        {badge}
+      </div>
+      {sub && <p className="text-xs sm:text-sm mt-2" style={{ color: COLORS.inkLight, lineHeight: 1.6 }}>{sub}</p>}
+    </div>
+  );
 }
-
-function addMonths(date, n) {
-  return new Date(date.getFullYear(), date.getMonth() + n, 1);
-}
-
-function computeMonthlyRate(annualPct) {
-  return Math.pow(1 + annualPct / 100, 1 / 12) - 1;
-}
-
-function computeMonthsToTarget(initial, monthly, annualRate, target) {
-  const r = computeMonthlyRate(annualRate);
-  let balance = initial;
-  for (let m = 1; m <= 600; m++) {
-    balance = balance * (1 + r) + monthly;
-    if (balance >= target) return m;
-  }
-  return null;
-}
-
-function projectMonthly(initial, monthly, annualRate, numMonths) {
-  const r = computeMonthlyRate(annualRate);
-  const rows = [];
-  let balance = initial;
-
-  for (let m = 1; m <= numMonths; m++) {
-    const startOfMonth = balance;
-    const gains = balance * r;
-    balance = balance + gains + monthly;
-    const date = addMonths(START_DATE, m);
-    rows.push({
-      month: m,
-      label: monthLabel(date),
-      shortLabel: MONTHS_FR[date.getMonth()],
-      capitalDebut: Math.round(startOfMonth),
-      apport: monthly,
-      plusValue: Math.round(gains),
-      capitalFin: Math.round(balance),
-    });
-  }
-
-  return rows;
-}
-
-const DCA_VARIANTS = [300, 400, 500, 700];
-const ANNUAL_RATE = 8.5;
-
-// ---------------------------------------------------------------------------
 
 export default function TrajectoireView() {
+  const narrow = useIsNarrow();
   const { totalDeposited } = useTotalDeposited();
-  const [dca, setDca] = useState(400);
-  const remaining = PHASE_1_THRESHOLD - totalDeposited;
-  const progressPct = (totalDeposited / PHASE_1_THRESHOLD) * 100;
+  const { cashBalance } = useCashBalance();
+  const { totals } = usePortfolio();
+  const { entries } = useInvestmentLog();
+  const [monthly, setMonthly] = useState(BASE_MONTHLY);
 
-  const monthsTo20k = useMemo(() => computeMonthsToTarget(totalDeposited, dca, ANNUAL_RATE, PHASE_1_THRESHOLD), [totalDeposited, dca]);
-  const exitDate = useMemo(() => monthsTo20k ? addMonths(START_DATE, monthsTo20k) : null, [monthsTo20k]);
-  const exitDateStr = useMemo(() => exitDate ? monthLabel(exitDate) : '—', [exitDate]);
+  const remaining = Math.max(0, INVESTED_GOAL - totalDeposited);
+  const progressPct = Math.min((totalDeposited / INVESTED_GOAL) * 100, 100);
+  const reached = totalDeposited >= INVESTED_GOAL;
 
-  const monthlyData = useMemo(() => projectMonthly(totalDeposited, dca, ANNUAL_RATE, 6), [totalDeposited, dca]);
+  // Prochain mois de versement : jamais avant janvier 2027, jamais un mois déjà saisi.
+  const nowKey = currentMonthKey();
+  const doneMonths = useMemo(() => new Set(entries.filter((e) => (e.deposit || 0) > 0).map((e) => e.month)), [entries]);
+  const nextKey = useMemo(() => {
+    let k = nowKey > PLAN_START ? nowKey : PLAN_START;
+    while (doneMonths.has(k)) k = addMonthsKey(k, 1);
+    return k;
+  }, [nowKey, doneMonths]);
 
-  const endOf2026 = monthlyData[monthlyData.length - 1];
-  const totalApports2026 = monthlyData.reduce((s, r) => s + r.apport, 0);
-  const totalPV2026 = monthlyData.reduce((s, r) => s + r.plusValue, 0);
-  const gain2026 = endOf2026.capitalFin - totalDeposited;
+  const reachDate = (m) => {
+    const n = contributionsToGoal(totalDeposited, m, INVESTED_GOAL);
+    if (n === 0) return { n: 0, label: 'Atteint' };
+    if (n == null) return { n: null, label: '—' };
+    return { n, key: addMonthsKey(nextKey, n - 1), label: monthKeyLabel(addMonthsKey(nextKey, n - 1)) };
+  };
 
-  const dcaComparison = useMemo(() => DCA_VARIANTS.map((m) => {
-    const months = computeMonthsToTarget(totalDeposited, m, ANNUAL_RATE, PHASE_1_THRESHOLD);
-    const date = months ? addMonths(START_DATE, months) : null;
-    return {
-      dca: m,
-      months,
-      dateStr: date ? monthLabel(date) : '—',
-      isActive: m === dca,
-    };
-  }), [totalDeposited, dca]);
+  const custom = reachDate(monthly);
 
-  const milestones = useMemo(() => {
-    const entries = [
-      { label: 'Aujourd\'hui', value: totalDeposited, date: 'Juin 2026', color: COLORS.ink, reached: true },
-    ];
+  const scenarioRows = useMemo(() => {
+    const list = SCENARIOS.map((s) => ({ ...s }));
+    if (!list.some((s) => s.monthly === monthly)) list.push({ id: 'custom', label: 'Personnalisé', monthly, desc: 'Montant du curseur' });
+    return list.sort((a, b) => a.monthly - b.monthly).map((s) => {
+      const r = reachDate(s.monthly);
+      const monthsLeft2027 = PLAN_MONTHS.filter((k) => k >= nextKey).length;
+      return { ...s, reach: r, end2027: totalDeposited + monthsLeft2027 * s.monthly, isActive: s.monthly === monthly };
+    });
+  }, [monthly, totalDeposited, nextKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    const targets = [
-      { label: 'Fin 2026', yearEnd: 2026, color: COLORS.navyLight },
-      { label: 'Fin 2027', yearEnd: 2027, color: COLORS.navy },
-      { label: 'Fin 2028', yearEnd: 2028, color: COLORS.sand },
-    ];
-    const r = computeMonthlyRate(ANNUAL_RATE);
-    for (const t of targets) {
-      const monthsToEnd = (t.yearEnd - 2026) * 12 + (12 - START_DATE.getMonth());
-      let balance = totalDeposited;
-      for (let m = 0; m < monthsToEnd; m++) balance = balance * (1 + r) + dca;
-      entries.push({ label: t.label, value: Math.round(balance), date: `Déc. ${t.yearEnd}`, color: t.color, reached: false });
+  // Capital versé cumulé par scénario (certain si les versements sont faits).
+  const horizon = 27;
+  const pathData = useMemo(() => {
+    const rows = [{ key: addMonthsKey(nextKey, -1), label: 'Départ', prudent: totalDeposited, base: totalDeposited, accelere: totalDeposited }];
+    for (let i = 0; i < horizon; i++) {
+      const key = addMonthsKey(nextKey, i);
+      const row = { key, label: monthKeyLabel(key) };
+      for (const s of SCENARIOS) row[s.id] = Math.min(totalDeposited + (i + 1) * s.monthly, INVESTED_GOAL + 600);
+      rows.push(row);
     }
+    return rows;
+  }, [totalDeposited, nextKey]);
 
-    const phase1Months = computeMonthsToTarget(totalDeposited, dca, ANNUAL_RATE, PHASE_1_THRESHOLD);
-    if (phase1Months) {
-      const d = addMonths(START_DATE, phase1Months);
-      entries.push({ label: '20 000 €', value: PHASE_1_THRESHOLD, date: monthLabel(d), color: COLORS.sand, reached: false, highlight: true });
-    }
+  // Versements mensuels : historique 2026 + réalisé 2027, face au plan.
+  const monthlyData = useMemo(() => {
+    const actualByMonth = {};
+    for (const e of entries) actualByMonth[e.month] = (actualByMonth[e.month] || 0) + (e.deposit || 0);
+    const hist = CONTRIBUTIONS_2026.map((c) => ({ key: c.month, label: `${monthKeyLabel(c.month, false)} 26`, verse: c.deposit, plan: null, year: 2026 }));
+    const plan = PLAN_MONTHS.map((k) => ({
+      key: k, label: `${monthKeyLabel(k, false)} 27`, plan: monthly, year: 2027,
+      verse: actualByMonth[k] ?? (k <= nowKey ? 0 : null),
+    }));
+    return [...hist, ...plan];
+  }, [entries, monthly, nowKey]);
 
-    const phase2Months = computeMonthsToTarget(totalDeposited, dca, ANNUAL_RATE, PHASE_2_THRESHOLD);
-    if (phase2Months) {
-      const d = addMonths(START_DATE, phase2Months);
-      entries.push({ label: '80 000 €', value: PHASE_2_THRESHOLD, date: monthLabel(d), color: COLORS.forest, reached: false });
-    }
+  // Valeur de marché : projection hypothétique à fin 2027.
+  const liveValue = totals.totalValue > 0 ? totals.totalValue + cashBalance : BROKER_SNAPSHOT.totalValue;
+  const monthsLeft2027 = PLAN_MONTHS.filter((k) => k >= nextKey).length;
+  const investedEnd2027 = totalDeposited + monthsLeft2027 * monthly;
+  const valueRows = RETURN_ASSUMPTIONS.map((a) => {
+    const series = monthsLeft2027 > 0 ? projectMarketValue(liveValue, monthly, monthsLeft2027, a.rate) : [liveValue];
+    const value = series[series.length - 1];
+    return { ...a, value, gain: value - investedEnd2027 };
+  });
+  const maxValue = Math.max(...valueRows.map((v) => v.value), investedEnd2027);
 
-    entries.sort((a, b) => a.value - b.value);
-    return entries;
-  }, [totalDeposited, dca]);
-
-  const graduations = [0, 5000, 10000, 15000, 20000];
+  const graduations = [0, 2500, 5000, 7500, 10000];
 
   return (
-    <div className="space-y-8 sm:space-y-12">
+    <div className="space-y-7 sm:space-y-9">
       <SectionTitle
-        eyebrow="Trajectoire"
-        title="Trajectoire court terme"
-        subtitle="La projection court terme rend tangible la progression vers le palier 20 000 € — sortie de la phase 1 et entrée dans la phase de structuration."
+        eyebrow="Objectif 10 000 €"
+        title="Trajectoire vers 10 000 € versés"
+        subtitle="L'objectif porte sur le capital que tu verses — pas sur la valeur de marché, qui fluctue. La date d'arrivée dépend donc uniquement du montant mensuel, pas de la Bourse."
       />
 
-      {/* ------------------------------------------------------------------ */}
-      {/* 1. Compteur principal — palier 20 000 € */}
-      {/* ------------------------------------------------------------------ */}
-      <Card padding="p-5 sm:p-8" className="relative overflow-hidden">
+      {/* 1. Compteur */}
+      <Card className="relative overflow-hidden">
         <div className="absolute top-0 left-0 w-full h-1" style={{ backgroundColor: COLORS.sand }} />
+        <CardHeader icon={Target} title="Capital versé" badge={<Badge color={reached ? COLORS.forest : COLORS.sandDark} bg={reached ? COLORS.posBg : COLORS.ochreBg}>{reached ? 'Atteint' : 'En cours'}</Badge>} />
 
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6 sm:mb-8">
-          <div className="flex items-center gap-3">
-            <Target className="w-5 h-5" style={{ color: COLORS.sand }} />
-            <h3 className="text-lg sm:text-xl font-normal font-serif" style={{ color: COLORS.ink }}>
-              Objectif phase 1 — 20 000 €
-            </h3>
-            <Badge color={COLORS.sand}>En cours</Badge>
-          </div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-8 mb-7">
+          <StatBlock label="Déjà versé" icon={Wallet} value={fmtEur(Math.round(totalDeposited))} sub="Cumul des versements" large />
+          <StatBlock label="Reste à verser" value={fmtEur(Math.round(remaining))} sub={`Objectif ${fmtEur(INVESTED_GOAL)}`} accent={COLORS.sandDark} large />
+          <StatBlock label="Progression" value={`${progressPct.toFixed(1).replace('.', ',')} %`} sub={`${fmt(Math.round(totalDeposited))} / ${fmt(INVESTED_GOAL)} €`} large />
+          <StatBlock label="Arrivée estimée" icon={Calendar} value={custom.label} sub={custom.n ? `${custom.n} versements de ${monthly} €` : null} large />
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-px mb-8" style={{ backgroundColor: COLORS.border }}>
-          <div style={{ backgroundColor: COLORS.paper }} className="p-4 sm:p-5">
-            <StatBlock label="Capital déposé" value={fmtEur(Math.round(totalDeposited))} accent={COLORS.ink} large />
-          </div>
-          <div style={{ backgroundColor: COLORS.paper }} className="p-4 sm:p-5">
-            <StatBlock label="Capital cible" value={fmtEur(PHASE_1_THRESHOLD)} accent={COLORS.sand} large />
-          </div>
-          <div style={{ backgroundColor: COLORS.paper }} className="p-4 sm:p-5">
-            <StatBlock label="Reste à parcourir" value={fmtEur(Math.round(remaining))} accent={COLORS.navy} large />
-          </div>
-          <div style={{ backgroundColor: COLORS.paper }} className="p-4 sm:p-5">
-            <StatBlock label="Progression" value={`${progressPct.toFixed(1)} %`} accent={COLORS.forest} large />
-          </div>
-        </div>
-
-        {/* Progress bar with graduations */}
-        <div className="relative mb-2">
-          <div className="h-4 w-full relative rounded-full overflow-hidden" style={{ backgroundColor: COLORS.border }}>
-            <div
-              className="absolute left-0 top-0 h-full rounded-full"
-              style={{ width: `${progressPct}%`, backgroundColor: COLORS.sand }}
-            />
-            {graduations.slice(1, -1).map((g) => (
-              <div
-                key={g}
-                className="absolute top-0 h-full w-px"
-                style={{ left: `${(g / PHASE_1_THRESHOLD) * 100}%`, backgroundColor: colorWithAlpha(COLORS.ink, 0.15) }}
-              />
-            ))}
-          </div>
-        </div>
-        <div className="flex justify-between text-[9px] sm:text-[10px] tabular-nums mb-6 sm:mb-8" style={{ color: COLORS.inkLight }}>
-          {graduations.map((g) => (
-            <span key={g}>{g === 0 ? '0 €' : `${fmt(g)} €`}</span>
+        <div className="h-4 w-full relative rounded-full overflow-hidden" style={{ backgroundColor: COLORS.border }}>
+          <div className="absolute left-0 top-0 h-full rounded-full" style={{ width: `${progressPct}%`, backgroundColor: COLORS.sand }} />
+          {graduations.slice(1, -1).map((g) => (
+            <div key={g} className="absolute top-0 h-full w-px" style={{ left: `${(g / INVESTED_GOAL) * 100}%`, backgroundColor: colorWithAlpha(COLORS.ink, 0.15) }} />
           ))}
         </div>
+        <div className="flex justify-between text-[10px] tabular-nums mt-2" style={{ color: COLORS.inkLight }}>
+          {graduations.map((g) => <span key={g}>{fmt(g)} €</span>)}
+        </div>
 
-        {/* Estimation */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 border-l-4" style={{ borderColor: COLORS.sand, backgroundColor: colorWithAlpha(COLORS.sand, 0.05) }}>
-          <Calendar className="w-4 h-4 flex-shrink-0" style={{ color: COLORS.sand }} />
-          <div className="text-sm" style={{ color: COLORS.inkMid }}>
-            À {fmtEur(dca)}/mois avec un rendement annualisé de 8,5 %, le palier 20 000 € est estimé en{' '}
-            <strong className="font-serif" style={{ color: COLORS.ink }}>{exitDateStr}</strong>
-            {monthsTo20k && (
-              <span> — soit <strong className="font-serif" style={{ color: COLORS.ink }}>{monthsTo20k} mois</strong></span>
-            )}.
-          </div>
+        <div className="mt-7 max-w-md">
+          <Slider label="Versement mensuel" value={monthly} min={100} max={600} step={25} onChange={setMonthly} unit="€" color={COLORS.sand} />
         </div>
       </Card>
 
-      {/* ------------------------------------------------------------------ */}
-      {/* 2. Projection mensuelle — Juil à Décembre 2026 */}
-      {/* ------------------------------------------------------------------ */}
-      <Card padding="p-4 sm:p-8">
-        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3 mb-6">
-          <div>
-            <h3 className="text-lg sm:text-xl font-normal font-serif" style={{ color: COLORS.ink }}>
-              Projection mensuelle — fin d'année 2026
-            </h3>
-            <p className="text-xs sm:text-sm mt-1" style={{ color: COLORS.inkLight }}>
-              Évolution mois par mois, hypothèse DCA {fmtEur(dca)}/mois et rendement annualisé 8,5 %
-            </p>
-          </div>
-          <div style={{ minWidth: '11rem' }}>
-            <Slider label="DCA mensuel" value={dca} min={100} max={1000} step={25} onChange={setDca} unit="€" color={COLORS.sand} />
-          </div>
-        </div>
-
-        {/* Chart */}
-        <ResponsiveContainer width="100%" height={260}>
-          <BarChart data={monthlyData} margin={{ top: 5, right: 5, left: -10, bottom: 5 }}>
-            <CartesianGrid stroke={COLORS.border} strokeDasharray="2 4" vertical={false} />
-            <XAxis
-              dataKey="shortLabel"
-              tick={{ fill: COLORS.inkLight, fontSize: 10 }}
-              tickLine={false}
-              axisLine={{ stroke: COLORS.border }}
-            />
-            <YAxis
-              tick={{ fill: COLORS.inkLight, fontSize: 10 }}
-              tickLine={false}
-              axisLine={{ stroke: COLORS.border }}
-              tickFormatter={(v) => `${(v / 1000).toFixed(1)}k`}
-              width={40}
-            />
-            <Tooltip content={<CustomTooltip />} />
-            <Bar dataKey="capitalFin" name="Capital fin de mois" fill={COLORS.navy} radius={[3, 3, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-
-        {/* Monthly table */}
-        <div className="mt-6 overflow-x-auto">
-          <table className="w-full text-xs sm:text-sm" style={{ color: COLORS.ink }}>
-            <thead>
-              <tr className="border-b" style={{ borderColor: COLORS.border }}>
-                {['Mois', 'Capital début', 'Apport', 'Plus-value', 'Capital fin'].map((h) => (
-                  <th
-                    key={h}
-                    className="py-2 px-2 sm:px-3 text-left text-[10px] uppercase tracking-[0.15em] font-medium"
-                    style={{ color: COLORS.inkLight }}
-                  >
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {monthlyData.map((row, i) => (
-                <tr
-                  key={row.month}
-                  className="border-b last:border-0"
-                  style={{ borderColor: COLORS.border, backgroundColor: i % 2 === 0 ? COLORS.paper : COLORS.rowAlt }}
-                >
-                  <td className="py-2.5 px-2 sm:px-3 font-medium whitespace-nowrap">{row.label}</td>
-                  <td className="py-2.5 px-2 sm:px-3 tabular-nums">{fmtEur(row.capitalDebut)}</td>
-                  <td className="py-2.5 px-2 sm:px-3 tabular-nums" style={{ color: COLORS.navy }}>+{fmtEur(row.apport)}</td>
-                  <td className="py-2.5 px-2 sm:px-3 tabular-nums" style={{ color: COLORS.forest }}>+{fmtEur(row.plusValue)}</td>
-                  <td className="py-2.5 px-2 sm:px-3 tabular-nums font-medium font-serif">{fmtEur(row.capitalFin)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-
-      {/* ------------------------------------------------------------------ */}
-      {/* KPI fin 2026 + Décomposition */}
-      {/* ------------------------------------------------------------------ */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
-        {/* KPI fin 2026 */}
-        <Card padding="p-5 sm:p-8" className="relative overflow-hidden">
-          <div className="absolute top-0 left-0 w-24 h-1" style={{ backgroundColor: COLORS.navy }} />
-          <div className="flex items-center gap-3 mb-6">
-            <Flag className="w-5 h-5" style={{ color: COLORS.navy }} />
-            <h3 className="text-lg font-normal font-serif" style={{ color: COLORS.ink }}>
-              Capital estimé fin 2026
-            </h3>
-          </div>
-          <div className="text-4xl sm:text-5xl font-light tabular-nums font-serif mb-2" style={{ color: COLORS.navy, letterSpacing: '-0.02em' }}>
-            {fmtEur(endOf2026.capitalFin)}
-          </div>
-          <div className="text-sm" style={{ color: COLORS.forest }}>
-            +{fmtEur(gain2026)} sur l'année
-          </div>
-          <p className="mt-4 text-xs" style={{ color: COLORS.inkMid, lineHeight: 1.6 }}>
-            Projection au 31 décembre 2026 avec un DCA de {fmtEur(dca)}/mois
-            et un rendement annualisé de 8,5 %.
-          </p>
-        </Card>
-
-        {/* Décomposition */}
-        <Card padding="p-5 sm:p-8" className="relative overflow-hidden">
-          <div className="absolute top-0 left-0 w-24 h-1" style={{ backgroundColor: COLORS.sand }} />
-          <div className="flex items-center gap-3 mb-6">
-            <TrendingUp className="w-5 h-5" style={{ color: COLORS.sand }} />
-            <h3 className="text-lg font-normal font-serif" style={{ color: COLORS.ink }}>
-              Décomposition fin 2026
-            </h3>
-          </div>
-
-          {/* Stacked horizontal bar */}
-          <div className="flex h-8 rounded overflow-hidden mb-4">
-            <div style={{ width: `${(totalDeposited / endOf2026.capitalFin) * 100}%`, backgroundColor: COLORS.inkMid }} />
-            <div style={{ width: `${(totalApports2026 / endOf2026.capitalFin) * 100}%`, backgroundColor: COLORS.navy }} />
-            <div style={{ width: `${(totalPV2026 / endOf2026.capitalFin) * 100}%`, backgroundColor: COLORS.forest }} />
-          </div>
-
-          <div className="space-y-3">
-            {[
-              { label: 'Capital initial', value: totalDeposited, color: COLORS.inkMid },
-              { label: 'Apports DCA cumulés', value: totalApports2026, color: COLORS.navy, sub: `${monthlyData.length} mois × ${fmtEur(dca)}` },
-              { label: 'Plus-values estimées', value: totalPV2026, color: COLORS.forest, sub: 'Rendement 8,5 % annualisé' },
-            ].map((item) => (
-              <div key={item.label} className="flex items-center justify-between py-1.5 border-b last:border-0" style={{ borderColor: COLORS.border }}>
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-3 h-3 flex-shrink-0 rounded-sm" style={{ backgroundColor: item.color }} />
-                  <div className="min-w-0">
-                    <div className="text-sm" style={{ color: COLORS.ink }}>{item.label}</div>
-                    {item.sub && <div className="text-[10px] mt-0.5" style={{ color: COLORS.inkLight }}>{item.sub}</div>}
-                  </div>
-                </div>
-                <span className="tabular-nums font-medium font-serif flex-shrink-0 ml-3" style={{ color: COLORS.ink }}>
-                  {fmtEur(Math.round(item.value))}
-                </span>
-              </div>
-            ))}
-          </div>
-        </Card>
-      </div>
-
-      {/* ------------------------------------------------------------------ */}
-      {/* 4. Échéances clés — frise temporelle */}
-      {/* ------------------------------------------------------------------ */}
-      <Card padding="p-5 sm:p-8">
-        <h3 className="text-lg sm:text-xl font-normal mb-6 sm:mb-8 font-serif" style={{ color: COLORS.ink }}>
-          Échéances clés
-        </h3>
-        <div className="relative">
-          {/* Vertical line */}
-          <div className="absolute left-3 sm:left-4 top-0 bottom-0 w-px" style={{ backgroundColor: COLORS.border }} />
-
-          <div className="space-y-5 sm:space-y-6">
-            {milestones.map((m, i) => (
-              <div key={i} className="relative flex items-start gap-4 sm:gap-6 pl-8 sm:pl-10">
-                {/* Dot */}
-                <div
-                  className="absolute left-1.5 sm:left-2 top-1 w-3 h-3 sm:w-4 sm:h-4 rounded-full border-2 flex-shrink-0"
-                  style={{
-                    borderColor: m.color,
-                    backgroundColor: m.reached ? m.color : COLORS.paper,
-                    boxShadow: m.highlight ? `0 0 0 3px ${colorWithAlpha(COLORS.sand, 0.3)}` : undefined,
-                  }}
-                />
-                <div className="flex-1 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span
-                        className={`font-serif tabular-nums ${m.highlight ? 'text-xl sm:text-2xl' : 'text-base sm:text-lg'} font-normal`}
-                        style={{ color: m.highlight ? COLORS.sand : COLORS.ink }}
-                      >
-                        {m.label}
-                      </span>
-                      {m.highlight && <Badge color={COLORS.sand}>Objectif phase 1</Badge>}
-                      {m.reached && <Badge color={COLORS.forest}>Atteint</Badge>}
-                    </div>
-                    {!m.reached && !m.highlight && (
-                      <div className="text-xs tabular-nums mt-0.5" style={{ color: COLORS.inkMid }}>
-                        ~ {fmtEur(m.value)}
-                      </div>
-                    )}
-                  </div>
-                  <span className="text-xs sm:text-sm tabular-nums flex-shrink-0" style={{ color: COLORS.inkLight }}>
-                    {m.date}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Card>
-
-      {/* ------------------------------------------------------------------ */}
-      {/* 5. Variantes DCA */}
-      {/* ------------------------------------------------------------------ */}
-      <Card padding="p-5 sm:p-8">
-        <div className="flex items-center gap-3 mb-6">
-          <TrendingUp className="w-5 h-5" style={{ color: COLORS.navy }} />
-          <h3 className="text-lg sm:text-xl font-normal font-serif" style={{ color: COLORS.ink }}>
-            Impact du montant DCA
-          </h3>
-        </div>
-        <p className="text-xs sm:text-sm mb-6" style={{ color: COLORS.inkMid, lineHeight: 1.6 }}>
-          Chaque euro supplémentaire rapproche la sortie de phase 1. Le tableau rend tangible le coût
-          de chaque mois de retard et le bénéfice d'un effort d'épargne additionnel.
-        </p>
+      {/* 2. Scénarios */}
+      <Card>
+        <CardHeader
+          icon={TrendingUp}
+          title="Trois rythmes de versement"
+          sub={`Prochain versement compté : ${monthKeyLabel(nextKey)}. Ces montants sont certains dès lors que les versements sont faits.`}
+        />
         <div className="overflow-x-auto">
           <table className="w-full text-sm" style={{ color: COLORS.ink }}>
             <thead>
               <tr className="border-b" style={{ borderColor: COLORS.border }}>
-                {['DCA mensuel', 'Mois pour 20k €', 'Date estimée'].map((h) => (
-                  <th
-                    key={h}
-                    className="py-2.5 px-3 sm:px-4 text-left text-[10px] uppercase tracking-[0.15em] font-medium"
-                    style={{ color: COLORS.inkLight }}
-                  >
-                    {h}
-                  </th>
+                {(narrow
+                  ? ['Scénario', 'Par mois', '', '10 000 €', 'Fin 2027']
+                  : ['Scénario', 'Par mois', 'Versements restants', '10 000 € atteints', 'Versé fin 2027']
+                ).map((h, i) => (
+                  <th key={i} className={`py-2.5 px-1.5 sm:px-3 whitespace-nowrap sm:whitespace-normal text-[10px] uppercase tracking-[0.1em] sm:tracking-[0.15em] font-medium ${i === 0 ? 'text-left' : 'text-right'} ${i === 2 ? 'hidden sm:table-cell' : ''}`} style={{ color: COLORS.inkLight }}>{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {dcaComparison.map((row) => (
-                <tr
-                  key={row.dca}
-                  className="border-b last:border-0"
-                  style={{
-                    borderColor: COLORS.border,
-                    backgroundColor: row.isActive ? colorWithAlpha(COLORS.sand, 0.06) : undefined,
-                  }}
-                >
-                  <td className="py-3 px-3 sm:px-4">
-                    <div className="flex items-center gap-2">
-                      <span className="tabular-nums font-medium font-serif">{fmtEur(row.dca)}</span>
-                      {row.isActive && <Badge color={COLORS.sand}>Actuel</Badge>}
+              {scenarioRows.map((row) => (
+                <tr key={row.id} className="border-b last:border-0" style={{ borderColor: COLORS.border, backgroundColor: row.isActive ? colorWithAlpha(COLORS.sand, 0.07) : undefined }}>
+                  <td className="py-3 px-1.5 sm:px-3">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-semibold">{row.label}</span>
+                      {row.isActive && <span className="hidden sm:inline-flex"><Badge color={COLORS.sandDark} bg={COLORS.ochreBg}>Sélectionné</Badge></span>}
                     </div>
+                    <div className="hidden sm:block text-[11px] mt-0.5" style={{ color: COLORS.inkLight }}>{row.desc}</div>
                   </td>
-                  <td className="py-3 px-3 sm:px-4 tabular-nums">
-                    {row.months} mois
-                  </td>
-                  <td className="py-3 px-3 sm:px-4">
-                    <span className="tabular-nums font-medium font-serif" style={{ color: row.isActive ? COLORS.sand : COLORS.ink }}>
-                      {row.dateStr}
-                    </span>
+                  <td className="py-3 px-1.5 sm:px-3 text-right tabular-nums font-semibold whitespace-nowrap">{fmtEur(row.monthly)}</td>
+                  <td className="hidden sm:table-cell py-3 px-3 text-right tabular-nums">{row.reach.n ?? '—'}</td>
+                  <td className="py-3 px-1.5 sm:px-3 text-right tabular-nums font-semibold whitespace-nowrap">{row.reach.label}</td>
+                  <td className="py-3 px-1.5 sm:px-3 text-right tabular-nums whitespace-nowrap">
+                    {fmtEur(Math.round(row.end2027))}
+                    {row.end2027 >= INVESTED_GOAL && <span className="ml-1.5" style={{ color: COLORS.forest }}>✓</span>}
                   </td>
                 </tr>
               ))}
@@ -458,17 +199,97 @@ export default function TrajectoireView() {
           </table>
         </div>
 
-        {dcaComparison.length >= 2 && (() => {
-          const baseline = dcaComparison[0];
-          const best = dcaComparison[dcaComparison.length - 1];
-          const saved = baseline.months - best.months;
-          return saved > 0 ? (
-            <p className="mt-4 text-xs" style={{ color: COLORS.inkMid, lineHeight: 1.6 }}>
-              Passer de {fmtEur(baseline.dca)} à {fmtEur(best.dca)}/mois permet de franchir le palier{' '}
-              <strong style={{ color: COLORS.ink }}>{saved} mois plus tôt</strong>.
-            </p>
-          ) : null;
-        })()}
+        <div className="mt-7">
+          <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs mb-3">
+            {SCENARIOS.map((s) => (
+              <span key={s.id} className="inline-flex items-center gap-2" style={{ color: COLORS.inkMid }}>
+                <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke={SCENARIO_STYLE[s.id].color} strokeWidth={SCENARIO_STYLE[s.id].width} strokeDasharray={SCENARIO_STYLE[s.id].dash} /></svg>
+                {s.label} · {s.monthly} €/mois
+              </span>
+            ))}
+          </div>
+          <ResponsiveContainer width="100%" height={280}>
+            <LineChart data={pathData} margin={{ top: 10, right: 12, left: -6, bottom: 5 }}>
+              <CartesianGrid stroke={COLORS.border} strokeDasharray="2 4" vertical={false} />
+              <XAxis dataKey="label" tick={{ fill: COLORS.inkLight, fontSize: 10 }} tickLine={false} axisLine={{ stroke: COLORS.border }} interval={5} />
+              <YAxis domain={[Math.floor(totalDeposited / 1000) * 1000, INVESTED_GOAL + 600]} tick={{ fill: COLORS.inkLight, fontSize: 10 }} tickLine={false} axisLine={false} tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`} width={40} />
+              <Tooltip content={<CustomTooltip />} />
+              <ReferenceLine y={INVESTED_GOAL} stroke={COLORS.forest} strokeDasharray="6 4" label={{ value: 'Objectif 10 000 €', position: 'insideTopLeft', fill: COLORS.inkMid, fontSize: 10 }} />
+              {SCENARIOS.map((s) => (
+                <Line key={s.id} isAnimationActive={false} type="stepAfter" dataKey={s.id} name={`${s.label} (${s.monthly} €)`} stroke={SCENARIO_STYLE[s.id].color} strokeWidth={SCENARIO_STYLE[s.id].width} strokeDasharray={SCENARIO_STYLE[s.id].dash} dot={false} activeDot={{ r: 4 }} />
+              ))}
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </Card>
+
+      {/* 3. Prévu / réalisé */}
+      <Card>
+        <CardHeader
+          icon={Calendar}
+          title="Versements mensuels : réalisé et prévu"
+          sub="Barres : ce qui a réellement été versé (2026 d'après l'export BoursoBank, 2027 d'après le journal). Trait : le plan 2027. Les mois futurs restent vides tant qu'ils ne sont pas saisis."
+        />
+        <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs mb-3" style={{ color: COLORS.inkMid }}>
+          <span className="inline-flex items-center gap-2"><span className="w-3 h-3 rounded-sm" style={{ backgroundColor: COLORS.inkLight }} /> Versé en 2026</span>
+          <span className="inline-flex items-center gap-2"><span className="w-3 h-3 rounded-sm" style={{ backgroundColor: COLORS.navyLight }} /> Versé en 2027</span>
+          <span className="inline-flex items-center gap-2"><svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke={COLORS.sand} strokeWidth="2" strokeDasharray="5 4" /></svg> Plan {monthly} €/mois</span>
+        </div>
+        <ResponsiveContainer width="100%" height={240}>
+          <ComposedChart data={monthlyData} margin={{ top: 10, right: 12, left: -6, bottom: 5 }}>
+            <CartesianGrid stroke={COLORS.border} strokeDasharray="2 4" vertical={false} />
+            <XAxis dataKey="label" tick={{ fill: COLORS.inkLight, fontSize: 10 }} tickLine={false} axisLine={{ stroke: COLORS.border }} interval={narrow ? 5 : 1} />
+            <YAxis tick={{ fill: COLORS.inkLight, fontSize: 10 }} tickLine={false} axisLine={false} width={40} />
+            <Tooltip content={<CustomTooltip />} />
+            <ReferenceLine x="Janv. 27" stroke={COLORS.border} label={{ value: '2027', position: 'insideTopLeft', fill: COLORS.inkLight, fontSize: 10 }} />
+            <Bar isAnimationActive={false} dataKey="verse" name="Versé" radius={[4, 4, 0, 0]} maxBarSize={26}>
+              {monthlyData.map((d) => <Cell key={d.key} fill={d.year === 2026 ? COLORS.inkLight : COLORS.navyLight} />)}
+            </Bar>
+            <Line isAnimationActive={false} type="stepAfter" dataKey="plan" name="Plan" stroke={COLORS.sand} strokeWidth={2} strokeDasharray="5 4" dot={false} connectNulls={false} />
+          </ComposedChart>
+        </ResponsiveContainer>
+        <p className="mt-3 text-xs" style={{ color: COLORS.inkLight, lineHeight: 1.6 }}>
+          Versements 2026 estimés d'après les valorisations quotidiennes de l'export BoursoBank, arrondis à 50 €. Avant 2026 : 620 € versés depuis l'ouverture du PEA (27/11/2024).
+        </p>
+      </Card>
+
+      {/* 4. Valeur de marché — hypothèses */}
+      <Card>
+        <CardHeader
+          icon={AlertTriangle}
+          title="Et la valeur de marché fin 2027 ?"
+          badge={<Badge color={COLORS.sandDark} bg={COLORS.ochreBg}>Hypothèses</Badge>}
+          sub={`Départ : ${fmtEur(Math.round(liveValue))} (titres + espèces), ${monthsLeft2027} versements de ${monthly} €. Aucun de ces rendements n'est garanti ni prévu : ils encadrent ce qui est plausible sur un an.`}
+        />
+        <div className="space-y-4">
+          <div>
+            <div className="flex items-center justify-between text-sm mb-1.5 gap-3">
+              <span className="font-semibold" style={{ color: COLORS.ink }}>Capital versé fin 2027 <span className="font-normal" style={{ color: COLORS.inkLight }}>· certain si le plan est tenu</span></span>
+              <span className="tabular-nums font-bold whitespace-nowrap" style={{ color: COLORS.ink }}>{fmtEur(Math.round(investedEnd2027))}</span>
+            </div>
+            <div className="h-2.5 rounded-full overflow-hidden" style={{ backgroundColor: COLORS.border }}>
+              <div className="h-full rounded-full" style={{ width: `${(investedEnd2027 / maxValue) * 100}%`, backgroundColor: COLORS.sand }} />
+            </div>
+          </div>
+          {valueRows.map((v) => (
+            <div key={v.id}>
+              <div className="flex items-center justify-between text-sm mb-1.5 gap-3">
+                <span style={{ color: COLORS.inkMid }}>
+                  {v.label} <span className="tabular-nums whitespace-nowrap" style={{ color: COLORS.inkLight }}>· {v.rate > 0 ? '+' : ''}{v.rate} %/an</span>
+                </span>
+                <span className="tabular-nums whitespace-nowrap">
+                  <span className="font-semibold" style={{ color: COLORS.ink }}>{fmtEur(Math.round(v.value))}</span>
+                  <span className="ml-2 text-xs" style={{ color: COLORS.inkLight }}>
+                    {v.gain >= 0 ? '+' : '−'}{fmtEur(Math.abs(Math.round(v.gain)))}<span className="hidden sm:inline"> vs versé</span>
+                  </span>
+                </span>
+              </div>
+              <div className="h-2.5 rounded-full overflow-hidden" style={{ backgroundColor: COLORS.border }}>
+                <div className="h-full rounded-full" style={{ width: `${(v.value / maxValue) * 100}%`, backgroundColor: COLORS.navyLight, opacity: 0.75 }} />
+              </div>
+            </div>
+          ))}
+        </div>
       </Card>
     </div>
   );

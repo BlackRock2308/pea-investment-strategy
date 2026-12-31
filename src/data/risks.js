@@ -1,40 +1,48 @@
-import { AlertTriangle, Activity, Layers, Shield, TrendingUp } from 'lucide-react';
+import { AlertTriangle, Activity, Layers, Shield, TrendingUp, Scale } from 'lucide-react';
 import { COLORS } from '../theme/colors';
 
+// Cartographie des risques — mise à jour décembre 2026 pour la stratégie 2027.
 export const risques = [
   {
-    titre: 'Valorisation USA extrême',
-    icon: AlertTriangle,
+    titre: 'Concentration technologie & IA',
+    icon: Layers,
     niveau: 'Élevé',
     color: COLORS.rust,
-    desc: "CAPE S&P 500 à 39,5 vs médiane historique 16. Rendement futur implicite Shiller : 1,8 %/an sur 10 ans. Mitigation : ESE borné à 50–55 % en phase 1, 40 % à partir de la phase 2.",
+    desc: "Les 10 premières valeurs pèsent ≈ 37 % du S&P 500 et l'indice émergent est à 38 % en technologie (TSMC 15 %). Au T4 2026, le S&P 500 a perdu ≈ 12 % depuis son record. Mitigation : S&P 500 ramené à 55 %, émergents plafonnés à 15 %, Europe (8 % de technologie) portée à 30 %.",
   },
   {
-    titre: 'USD vs EUR',
+    titre: 'Dollar contre euro',
     icon: Activity,
+    niveau: 'Élevé',
+    color: COLORS.rust,
+    desc: "En 2026 l'euro a perdu ≈ 9 % (1,175 → 1,07) : plus de la moitié des +20 % d'ESE vient du dollar. La plupart des prévisions voient l'euro remonter vers 1,15 en 2027, ce qui jouerait en sens inverse. Mitigation : 30 % du portefeuille en devises européennes.",
+  },
+  {
+    titre: 'Valorisation américaine',
+    icon: AlertTriangle,
     niveau: 'Moyen',
     color: COLORS.sand,
-    desc: 'Affaiblissement USD en 2025–2026 érode les rendements en EUR. Mitigation : ~35 % du portefeuille en EUR pur (Stoxx 600 + actions individuelles).',
+    desc: "Deux lectures opposées : PER prévisionnel revenu à ≈ 17 (sous sa moyenne 10 ans), mais CAPE de Shiller encore ≈ 38. Tout dépend de la durabilité des bénéfices 2026. Mitigation : pas de pari, versements réguliers.",
   },
   {
-    titre: 'Récession US',
+    titre: 'Inflation et hausse des taux',
     icon: TrendingUp,
     niveau: 'Moyen',
     color: COLORS.sand,
-    desc: 'Scénario à préparer : −30 à −40 % sur 18 mois. Plan : maintenir DCA, accélérer apports si budget le permet. Les creux créent les opportunités décennales.',
+    desc: "Inflation à 3,7 % aux États-Unis comme en zone euro (nov. 2026). La Fed (4,00–4,25 %) et la BCE (2,75 %) ont remonté leurs taux au second semestre. Mitigation : horizon long, aucune vente avant 2029.",
   },
   {
-    titre: 'Concentration tech',
-    icon: Layers,
-    niveau: 'Moyen',
+    titre: 'Statut des ETF synthétiques dans le PEA',
+    icon: Scale,
+    niveau: 'À surveiller',
     color: COLORS.sand,
-    desc: 'Mag7 = 35 % du S&P 500. En phase 1 avec 52 % ESE cible, cela représente ~18 % du PEA — acceptable. Ce poids se réduira naturellement en phase 2.',
+    desc: "Une note du Trésor a envisagé en 2026 d'exclure du PEA les ETF à swap sur indices non européens (ESE et PAEEM seraient concernés). Le gouvernement a dit ne pas le proposer ; aucune garantie légale. Mitigation : revue annuelle en décembre, ETZ non concerné.",
   },
   {
-    titre: 'Tensions commerciales',
+    titre: 'Discipline personnelle',
     icon: Shield,
-    niveau: 'Moyen',
-    color: COLORS.sand,
-    desc: "Volatilité tarifaire persistante. Marchés ont démontré leur résilience en 2025. Pas de décision stratégique — discipline DCA.",
+    niveau: 'Élevé',
+    color: COLORS.rust,
+    desc: "Le risque réalisé en 2026 n'a pas été le marché mais cinq mois sans versement (août à décembre). Mitigation : montant tenable (300 €, plancher 100 €), une seule décision par mois, suivi prévu / réalisé dans l'onglet Plan DCA.",
   },
 ];
